@@ -21,6 +21,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/child.dart';
 import '../models/growth_record.dart';
 import '../models/share_code.dart';
+import 'offline_store.dart';
 
 // ---------------------------------------------------------------------------
 // DatabaseService — singleton
@@ -51,28 +52,46 @@ class DatabaseService {
   /// Returns an empty list (never throws) when the parent has no children yet,
   /// so callers can safely display an empty-state widget without null checks.
   Future<List<Child>> getParentChildren(String parentId) async {
-    final rows = await _supabase
-        .from('children')
-        .select()
-        .eq('parent_id', parentId)
-        .order('created_at', ascending: false);
+    try {
+      final rows = await _supabase
+          .from('children')
+          .select()
+          .eq('parent_id', parentId)
+          .order('created_at', ascending: false);
 
-    // Map each raw JSON row to a typed Child model.
-    return (rows as List<dynamic>)
-        .map((row) => Child.fromJson(row as Map<String, dynamic>))
-        .toList();
+      final list = (rows as List<dynamic>)
+          .map((row) => Child.fromJson(row as Map<String, dynamic>))
+          .toList();
+
+      if (list.isNotEmpty) {
+        await OfflineStore.instance.cacheChildren(list);
+      }
+      return list;
+    } catch (_) {
+      return OfflineStore.instance.getCachedChildren();
+    }
   }
 
   /// Fetches a single child by its primary key [childId].
   Future<Child?> getChildById(String childId) async {
-    final row = await _supabase
-        .from('children')
-        .select()
-        .eq('id', childId)
-        .maybeSingle();
+    try {
+      final row = await _supabase
+          .from('children')
+          .select()
+          .eq('id', childId)
+          .maybeSingle();
 
-    if (row == null) return null;
-    return Child.fromJson(row as Map<String, dynamic>);
+      if (row != null) {
+        return Child.fromJson(row as Map<String, dynamic>);
+      }
+    } catch (_) {}
+
+    final cached = await OfflineStore.instance.getCachedChildren();
+    try {
+      return cached.firstWhere((c) => c.id == childId || c.childId == childId);
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Inserts a new child record for [parentId] and returns the inserted row
@@ -85,19 +104,30 @@ class DatabaseService {
   ///   INSERT INTO children (parent_id, name, dob, sex, height_cm, weight_kg, ...)
   ///   VALUES (...) RETURNING *
   Future<Child> addChild(String parentId, Child child) async {
-    // Build the payload — `id` is omitted so Postgres generates a UUID.
-    final payload = {
-      'parent_id': parentId,
-      ...child.toInsertJson(), // Child model exposes a map without 'id'
-    };
+    try {
+      final payload = {
+        'parent_id': parentId,
+        ...child.toInsertJson(),
+      };
 
-    final row = await _supabase
-        .from('children')
-        .insert(payload)
-        .select()
-        .single();
+      final row = await _supabase
+          .from('children')
+          .insert(payload)
+          .select()
+          .single();
 
-    return Child.fromJson(row as Map<String, dynamic>);
+      final created = Child.fromJson(row as Map<String, dynamic>);
+      await OfflineStore.instance.saveChildLocally(created);
+      return created;
+    } catch (_) {
+      // Offline fallback: save locally so user can continue seamlessly even if offline
+      final offlineId = child.id.isNotEmpty
+          ? child.id
+          : 'offline-${DateTime.now().millisecondsSinceEpoch}';
+      final offlineChild = child.copyWith(id: offlineId);
+      await OfflineStore.instance.saveChildLocally(offlineChild);
+      return offlineChild;
+    }
   }
 
   /// Updates mutable fields of an existing child record and returns the
@@ -169,13 +199,19 @@ class DatabaseService {
   ///     measurement_date, recorded_by, classification)
   ///   VALUES (...) RETURNING *
   Future<GrowthRecord> saveGrowthRecord(GrowthRecord record) async {
-    final row = await _supabase
-        .from('growth_records')
-        .insert(record.toInsertJson())
-        .select()
-        .single();
+    try {
+      final row = await _supabase
+          .from('growth_records')
+          .insert(record.toInsertJson())
+          .select()
+          .single();
 
-    return GrowthRecord.fromJson(row as Map<String, dynamic>);
+      return GrowthRecord.fromJson(row as Map<String, dynamic>);
+    } catch (_) {
+      // Fallback: Queue offline for synchronization
+      await OfflineStore.instance.queueGrowthRecord(record);
+      return record;
+    }
   }
 
   // ===========================================================================

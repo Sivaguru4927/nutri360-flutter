@@ -93,6 +93,18 @@ class OfflineStore {
     await _childrenBox.put(0, list);
   }
 
+  /// Appends or updates a single child record in the local cache.
+  Future<void> saveChildLocally(Child child) async {
+    final current = await getCachedChildren();
+    final index = current.indexWhere((c) => (c.id.isNotEmpty && c.id == child.id) || c.childId == child.childId);
+    if (index >= 0) {
+      current[index] = child;
+    } else {
+      current.insert(0, child);
+    }
+    await cacheChildren(current);
+  }
+
   Future<List<Child>> getCachedChildren() async {
     final raw = _childrenBox.get(0);
     if (raw == null) return [];

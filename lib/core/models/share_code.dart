@@ -110,16 +110,16 @@ class ShareCode {
 
   // ── Serialisation ─────────────────────────────────────────────────────────
 
-  /// Deserialises from a Firestore / REST JSON map.
+  /// Deserialises from a Supabase / REST / Firestore JSON map.
   factory ShareCode.fromJson(Map<String, dynamic> json) {
     return ShareCode(
-      id: json['id'] as String,
-      code: json['code'] as String,
-      childId: json['childId'] as String,
-      childName: json['childName'] as String,
-      createdByParent: json['createdByParent'] as String,
-      isActive: json['isActive'] as bool,
-      createdAt: json['createdAt'] as String,
+      id: (json['id'] ?? '') as String,
+      code: (json['code'] ?? '') as String,
+      childId: (json['child_id'] ?? json['childId'] ?? '') as String,
+      childName: (json['child_name'] ?? json['childName'] ?? '') as String,
+      createdByParent: (json['created_by_parent'] ?? json['createdByParent'] ?? '') as String,
+      isActive: (json['is_active'] ?? json['isActive'] ?? true) as bool,
+      createdAt: (json['created_at'] ?? json['createdAt'] ?? DateTime.now().toIso8601String()) as String,
     );
   }
 
